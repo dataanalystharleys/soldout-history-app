@@ -43,7 +43,9 @@ if bad_dates:
     st.warning(f"{bad_dates} row(s) skipped because 'Date and Time' could not be read.")
 
 first, last = events["when"].min(), events["when"].max()
-st.caption(f"Data loaded: {len(events):,} rows from {first:%d-%b-%Y %I:%M %p} to {last:%d-%b-%Y %I:%M %p}.")
+data_range = f"{first:%d-%b-%Y %I:%M %p}  to  {last:%d-%b-%Y %I:%M %p}"
+st.info(f"**Raw data available from {data_range}** ({len(events):,} rows). "
+        "Select a date and time inside this range.", icon="📅")
 
 categories = sorted(c for c in events["category"].unique() if c)
 default_cat = [c for c in categories if c == "Christmas Specials"]
@@ -65,7 +67,13 @@ st.subheader(f"Sold out as on {as_of:%d-%b-%Y %I:%M %p}")
 out, status_time = core.out_as_of(events, as_of, chosen or None, city)
 
 if pd.Timestamp(as_of) > last:
-    st.warning(f"Data ends at {last:%d-%b-%Y %I:%M %p}, so the status is shown as of that time.")
+    st.error(f"**Selected time {as_of:%d-%b-%Y %I:%M %p} is outside the raw data.** The raw data is only available "
+             f"from {data_range}. Showing the last available status, as of {last:%d-%b-%Y %I:%M %p}.", icon="⚠️")
+elif pd.Timestamp(as_of) < first.floor("min"):
+    st.error(f"**Selected time {as_of:%d-%b-%Y %I:%M %p} is before the raw data starts.** The raw data is only "
+             f"available from {data_range}, so nothing can be shown for this time.", icon="⚠️")
+else:
+    st.success(f"Selected time is inside the raw data range ({data_range}).", icon="✅")
 
 m1, m2, m3 = st.columns(3)
 m1.metric("Branches with items out", out["branch"].nunique())
