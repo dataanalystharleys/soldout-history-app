@@ -49,14 +49,19 @@ categories = sorted(c for c in events["category"].unique() if c)
 default_cat = [c for c in categories if c == "Christmas Specials"]
 cities = sorted({core.city_of(b) for b in events["branch"].unique()})
 
-c1, c2, c3, c4 = st.columns([1, 1, 1, 2])
-day = c1.date_input("Date", value=last.date(), min_value=first.date(), max_value=last.date(), format="DD-MM-YYYY")
-default_time = last.time().replace(second=0, microsecond=0) if day == last.date() else time(23, 59)
-at = c2.time_input("Time", value=default_time, step=900, help="Pick from the list or type any time, e.g. 14:00")
-city = c3.selectbox("City", ["ALL"] + cities)
-chosen = c4.multiselect("Category", categories, default=default_cat, help="Leave empty to include every category.")
+with st.form("filters"):
+    c1, c2, c3, c4, c5, c6 = st.columns([1.3, 0.7, 0.7, 0.8, 1.1, 2.2])
+    day = c1.date_input("Date", value=last.date(), min_value=first.date(), max_value=last.date(), format="DD-MM-YYYY")
+    hour = c2.selectbox("Hour", list(range(1, 13)), index=(last.hour % 12 or 12) - 1)
+    minute = c3.selectbox("Minute", list(range(60)), index=last.minute, format_func=lambda m: f"{m:02d}")
+    ampm = c4.selectbox("AM / PM", ["AM", "PM"], index=1 if last.hour >= 12 else 0)
+    city = c5.selectbox("City", ["ALL"] + cities)
+    chosen = c6.multiselect("Category", categories, default=default_cat, help="Leave empty to include every category.")
+    st.form_submit_button("Apply", type="primary")
 
+at = time(hour % 12 + (12 if ampm == "PM" else 0), minute)
 as_of = datetime.combine(day, at)
+st.subheader(f"Sold out as on {as_of:%d-%b-%Y %I:%M %p}")
 out, status_time = core.out_as_of(events, as_of, chosen or None, city)
 
 if pd.Timestamp(as_of) > last:
@@ -72,7 +77,6 @@ st.download_button(
     data=core.to_excel(out, status_time, as_of, city, chosen or None),
     file_name=f"Sold Out as on {as_of:%d-%b-%Y %I.%M %p}.xlsx",
     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    type="primary",
 )
 
 tab_city, tab_branch = st.tabs(["City View", "Branch Summary"])
