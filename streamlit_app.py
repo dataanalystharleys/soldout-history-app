@@ -12,7 +12,7 @@ import soldout_core as core
 
 st.set_page_config(page_title="Sold Out History", page_icon="🎄", layout="wide")
 st.title("Festival Items - Sold Out History")
-st.caption("Upload the raw sold-out data, select a date and time, and see which items were out at that moment.")
+st.caption("Upload the raw sold-out data, select one or more dates and a time, and see which items were out at that moment.")
 
 files = st.file_uploader(
     "Raw sold-out data (Excel or CSV). Upload all days together so items that stayed out overnight are carried forward.",
@@ -45,51 +45,90 @@ if bad_dates:
 first, last = events["when"].min(), events["when"].max()
 data_range = f"{first:%d-%b-%Y %I:%M %p}  to  {last:%d-%b-%Y %I:%M %p}"
 st.info(f"**Raw data available from {data_range}** ({len(events):,} rows). "
-        "Select a date and time inside this range.", icon="📅")
+        "Select dates and a time inside this range.", icon="📅")
 
 categories = sorted(c for c in events["category"].unique() if c)
 default_cat = [c for c in categories if c == "Christmas Specials"]
 cities = sorted({core.city_of(b) for b in events["branch"].unique()})
 
+all_days = [d.date() for d in pd.date_range(first.normalize(), last.normalize(), freq="D")]
+
 with st.form("filters"):
-    c1, c2, c3, c4, c5, c6 = st.columns([1.3, 0.7, 0.7, 0.8, 1.1, 2.2])
-    day = c1.date_input("Date", value=last.date(), min_value=first.date(), max_value=last.date(), format="DD-MM-YYYY")
+    c1, c2, c3, c4, c5, c6 = st.columns([2.0, 0.7, 0.7, 0.8, 1.1, 2.0])
+    days = c1.multiselect("Dates", all_days, default=[all_days[-1]], format_func=lambda d: f"{d:%d-%b-%Y}",
+                          help="Pick one or more dates. The same time is checked on every selected date.")
     hour = c2.selectbox("Hour", list(range(1, 13)), index=(last.hour % 12 or 12) - 1)
     minute = c3.selectbox("Minute", list(range(60)), index=last.minute, format_func=lambda m: f"{m:02d}")
     ampm = c4.selectbox("AM / PM", ["AM", "PM"], index=1 if last.hour >= 12 else 0)
     city = c5.selectbox("City", ["ALL"] + cities)
     chosen = c6.multiselect("Category", categories, default=default_cat, help="Leave empty to include every category.")
     st.form_submit_button("Apply", type="primary")
+st.caption(f"Hour / Minute / AM-PM start at the time of the last row in the uploaded data ({last:%I:%M %p}). "
+           "Change them and press Apply to check a different time.")
+
+days = sorted(days)
+if not days:
+    st.warning("Select at least one date and press Apply.")
+    st.stop()
 
 at = time(hour % 12 + (12 if ampm == "PM" else 0), minute)
-as_of = datetime.combine(day, at)
-st.subheader(f"Sold out as on {as_of:%d-%b-%Y %I:%M %p}")
-out, status_time = core.out_as_of(events, as_of, chosen or None, city)
+at_text = datetime.combine(days[0], at).strftime("%I:%M %p")
+reports = {}  # date -> (out, status_time, as_of)
+for d in days:
+    as_of = datetime.combine(d, at)
+    out, status_time = core.out_as_of(events, as_of, chosen or None, city)
+    reports[d] = (out, status_time, as_of)
 
-if pd.Timestamp(as_of) > last:
-    st.error(f"**Selected time {as_of:%d-%b-%Y %I:%M %p} is outside the raw data.** The raw data is only available "
-             f"from {data_range}. Showing the last available status, as of {last:%d-%b-%Y %I:%M %p}.", icon="⚠️")
-elif pd.Timestamp(as_of) < first.floor("min"):
-    st.error(f"**Selected time {as_of:%d-%b-%Y %I:%M %p} is before the raw data starts.** The raw data is only "
-             f"available from {data_range}, so nothing can be shown for this time.", icon="⚠️")
-else:
+# Filter the report to some of the selected dates (works instantly, no Apply needed).
+shown = days
+if len(days) > 1:
+    shown = sorted(st.multiselect("Show dates in report", days, default=days, format_func=lambda d: f"{d:%d-%b-%Y}"))
+    if not shown:
+        st.warning("Choose at least one date to show.")
+        st.stop()
+
+late = [f"{d:%d-%b}" for d, (_, _, a) in reports.items() if d in shown if pd.Timestamp(a) > last]
+early = [f"{d:%d-%b}" for d, (_, _, a) in reports.items() if d in shown if pd.Timestamp(a) < first.floor("min")]
+if late:
+    st.error(f"**{at_text} on {', '.join(late)} is after the raw data ends.** The raw data is only available from "
+             f"{data_range}. Showing the last available status, as of {last:%d-%b-%Y %I:%M %p}.", icon="⚠️")
+if early:
+    st.error(f"**{at_text} on {', '.join(early)} is before the raw data starts.** The raw data is only available "
+             f"from {data_range}, so nothing can be shown for this time.", icon="⚠️")
+if not late and not early:
     st.success(f"Selected time is inside the raw data range ({data_range}).", icon="✅")
+
+if len(shown) == 1:
+    st.subheader(f"Sold out as on {reports[shown[0]][2]:%d-%b-%Y %I:%M %p}")
+else:
+    st.subheader(f"Sold out as on {at_text} - {', '.join(f'{d:%d-%b}' for d in shown)}")
+
+out = pd.concat([reports[d][0].assign(date=d) for d in shown], ignore_index=True)
 
 m1, m2, m3 = st.columns(3)
 m1.metric("Branches with items out", out["branch"].nunique())
-m2.metric("Items out", len(out))
-m3.metric("Status up to", status_time.strftime("%d-%b %I:%M %p"))
+m2.metric("Items out" if len(shown) == 1 else "Items out (all shown dates)", len(out))
+if len(shown) == 1:
+    m3.metric("Status up to", reports[shown[0]][1].strftime("%d-%b %I:%M %p"))
+else:
+    m3.metric("Dates shown", len(shown))
 
+if len(shown) == 1:
+    file_name = f"Sold Out as on {reports[shown[0]][2]:%d-%b-%Y %I.%M %p}.xlsx"
+else:
+    file_name = f"Sold Out {shown[0]:%d-%b} to {shown[-1]:%d-%b-%Y} at {at_text.replace(':', '.')}.xlsx"
 st.download_button(
     "⬇ Export to Excel",
-    data=core.to_excel(out, status_time, as_of, city, chosen or None),
-    file_name=f"Sold Out as on {as_of:%d-%b-%Y %I.%M %p}.xlsx",
+    data=core.to_excel_multi([reports[d] for d in shown], city, chosen or None),
+    file_name=file_name,
     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    help="One City View and one Branch Summary sheet per date shown.",
 )
 
 tab_city, tab_branch = st.tabs(["City View", "Branch Summary"])
 with tab_city:
     view = pd.DataFrame({
+        "Date": out["date"].map(lambda d: f"{d:%d-%b-%Y}"),
         "Branch Name": out["branch"],
         "Item Name": out["item"],
         "SKU": out["sku"],
@@ -103,7 +142,12 @@ with tab_city:
     else:
         st.dataframe(view, hide_index=True, width="stretch", height=min(700, 38 + 35 * len(view)))
 with tab_branch:
-    summary = core.branch_summary(out)
+    parts = []
+    for d in shown:
+        part = core.branch_summary(reports[d][0])
+        part.insert(0, "Date", f"{d:%d-%b-%Y}")
+        parts.append(part)
+    summary = pd.concat(parts, ignore_index=True)
     if summary.empty:
         st.success("No items were out at the selected date and time.")
     else:

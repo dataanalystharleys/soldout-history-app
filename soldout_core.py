@@ -151,7 +151,13 @@ def report_title(categories: list[str] | None) -> str:
 
 
 def to_excel(out: pd.DataFrame, status_time, as_of: datetime, city: str, categories: list[str] | None) -> bytes:
-    """Export in the same layout as the live workbook (City View + Branch Summary)."""
+    """Export one date in the same layout as the live workbook (City View + Branch Summary)."""
+    return to_excel_multi([(out, status_time, as_of)], city, categories)
+
+
+def to_excel_multi(reports: list[tuple[pd.DataFrame, pd.Timestamp, datetime]], city: str,
+                   categories: list[str] | None) -> bytes:
+    """Export one or more dates. Each date gets its own City View + Branch Summary sheets."""
     bold = Font(name="Calibri", bold=True, size=11)
     title = Font(name="Calibri", bold=True, size=13)
     red = Font(name="Calibri", bold=True, size=11, color="FFC00000")
@@ -162,43 +168,45 @@ def to_excel(out: pd.DataFrame, status_time, as_of: datetime, city: str, categor
     dt_fmt = 'dd/mmm\\ hh:mm\\ AM/PM'
 
     wb = Workbook()
-    cv = wb.active
-    cv.title = "City View"
-    cv["A1"] = report_title(categories); cv["A1"].font = title
-    cv["A2"] = "City"; cv["A2"].font = bold
-    cv["B2"] = city; cv["B2"].font = bold; cv["B2"].border = box
-    cv["C2"] = status_text(status_time); cv["C2"].font = red
-    cv["A3"] = counts_text(out); cv["A3"].font = bold
-    cv["A4"] = "As on Date & Time"; cv["A4"].font = bold
-    cv["B4"] = pd.Timestamp(as_of).to_pydatetime(); cv["B4"].font = bold; cv["B4"].border = box
-    cv["B4"].number_format = "dd-mmm-yyyy hh:mm AM/PM"; cv["B4"].alignment = Alignment(horizontal="left")
-    for i, h in enumerate(CITY_VIEW_HEADERS, 1):
-        c = cv.cell(5, i, h); c.font = head_font; c.fill = head_fill; c.border = box
-    for r, row in enumerate(out.itertuples(index=False), 6):
-        sku = int(row.sku) if row.sku.lstrip("-").isdigit() else row.sku
-        vals = [row.branch, row.item, sku, row.when.to_pydatetime(), row.marked_by,
-                row.out_for.to_pytimedelta(), row.branch_last_update.to_pydatetime()]
-        for i, v in enumerate(vals, 1):
-            c = cv.cell(r, i, v); c.border = box
-        cv.cell(r, 4).number_format = dt_fmt
-        cv.cell(r, 6).number_format = '[h]"h "mm"m"'
-        cv.cell(r, 7).number_format = dt_fmt
-    for col, w in zip("ABCDEFG", (42, 60, 8, 20, 24, 14, 20)):
-        cv.column_dimensions[col].width = w
-    cv.freeze_panes = "A6"
+    wb.remove(wb.active)
+    for out, status_time, as_of in reports:
+        tag = "" if len(reports) == 1 else f" {pd.Timestamp(as_of):%d-%b}"
+        cv = wb.create_sheet("City View" + tag)
+        bs = wb.create_sheet(("Branch Summary" if not tag else "Summary") + tag)
+        cv["A1"] = report_title(categories); cv["A1"].font = title
+        cv["A2"] = "City"; cv["A2"].font = bold
+        cv["B2"] = city; cv["B2"].font = bold; cv["B2"].border = box
+        cv["C2"] = status_text(status_time); cv["C2"].font = red
+        cv["A3"] = counts_text(out); cv["A3"].font = bold
+        cv["A4"] = "As on Date & Time"; cv["A4"].font = bold
+        cv["B4"] = pd.Timestamp(as_of).to_pydatetime(); cv["B4"].font = bold; cv["B4"].border = box
+        cv["B4"].number_format = "dd-mmm-yyyy hh:mm AM/PM"; cv["B4"].alignment = Alignment(horizontal="left")
+        for i, h in enumerate(CITY_VIEW_HEADERS, 1):
+            c = cv.cell(5, i, h); c.font = head_font; c.fill = head_fill; c.border = box
+        for r, row in enumerate(out.itertuples(index=False), 6):
+            sku = int(row.sku) if row.sku.lstrip("-").isdigit() else row.sku
+            vals = [row.branch, row.item, sku, row.when.to_pydatetime(), row.marked_by,
+                    row.out_for.to_pytimedelta(), row.branch_last_update.to_pydatetime()]
+            for i, v in enumerate(vals, 1):
+                c = cv.cell(r, i, v); c.border = box
+            cv.cell(r, 4).number_format = dt_fmt
+            cv.cell(r, 6).number_format = '[h]"h "mm"m"'
+            cv.cell(r, 7).number_format = dt_fmt
+        for col, w in zip("ABCDEFG", (42, 60, 8, 20, 24, 14, 20)):
+            cv.column_dimensions[col].width = w
+        cv.freeze_panes = "A6"
 
-    bs = wb.create_sheet("Branch Summary")
-    bs["A1"] = f"Branch wise items out - City: {city}"; bs["A1"].font = title
-    bs["A2"] = status_text(status_time); bs["A2"].font = red
-    for i, h in enumerate(SUMMARY_HEADERS, 1):
-        c = bs.cell(4, i, h); c.font = head_font; c.fill = head_fill; c.border = box
-    wrap = Alignment(vertical="top", wrap_text=True)
-    for r, row in enumerate(branch_summary(out).itertuples(index=False), 5):
-        for i, v in enumerate(row, 1):
-            c = bs.cell(r, i, v); c.border = box; c.alignment = wrap
-    for col, w in zip("ABCD", (18, 42, 11, 110)):
-        bs.column_dimensions[col].width = w
-    bs.freeze_panes = "A5"
+        bs["A1"] = f"Branch wise items out - City: {city}"; bs["A1"].font = title
+        bs["A2"] = status_text(status_time); bs["A2"].font = red
+        for i, h in enumerate(SUMMARY_HEADERS, 1):
+            c = bs.cell(4, i, h); c.font = head_font; c.fill = head_fill; c.border = box
+        wrap = Alignment(vertical="top", wrap_text=True)
+        for r, row in enumerate(branch_summary(out).itertuples(index=False), 5):
+            for i, v in enumerate(row, 1):
+                c = bs.cell(r, i, v); c.border = box; c.alignment = wrap
+        for col, w in zip("ABCD", (18, 42, 11, 110)):
+            bs.column_dimensions[col].width = w
+        bs.freeze_panes = "A5"
 
     buf = io.BytesIO()
     wb.save(buf)
