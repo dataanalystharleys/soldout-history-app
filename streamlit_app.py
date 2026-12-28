@@ -10,6 +10,11 @@ import streamlit as st
 
 import soldout_core as core
 
+# After an update the server can still hold the previous copy of soldout_core in memory; reload it if so.
+if not hasattr(core, "to_excel_multi"):
+    import importlib
+    core = importlib.reload(core)
+
 st.set_page_config(page_title="Sold Out History", page_icon="🎄", layout="wide")
 st.title("Festival Items - Sold Out History")
 st.caption("Upload the raw sold-out data, select one or more dates and a time, and see which items were out at that moment.")
@@ -48,7 +53,14 @@ st.info(f"**Raw data available from {data_range}** ({len(events):,} rows). "
         "Select dates and a time inside this range.", icon="📅")
 
 categories = sorted(c for c in events["category"].unique() if c)
-default_cat = [c for c in categories if c == "Christmas Specials"]
+# The festival category is selected by default. The POS renamed "Christmas Specials" to "New Year Specials"
+# on 28-Dec-2026 (same items), so whichever of the two names is in the upload is pre-selected - both when the
+# upload spans the rename. If neither is in the upload, the current name is still offered and selected.
+FESTIVAL_CATEGORIES = ["New Year Specials", "Christmas Specials"]
+default_cat = [c for c in categories if c.lower() in [f.lower() for f in FESTIVAL_CATEGORIES]]
+if not default_cat:
+    categories = sorted(categories + [FESTIVAL_CATEGORIES[0]])
+    default_cat = [FESTIVAL_CATEGORIES[0]]
 cities = sorted({core.city_of(b) for b in events["branch"].unique()})
 
 all_days = [d.date() for d in pd.date_range(first.normalize(), last.normalize(), freq="D")]
@@ -125,6 +137,17 @@ st.download_button(
     help="One City View and one Branch Summary sheet per date shown.",
 )
 
+cat_text = ", ".join(chosen) if chosen else "any category"
+none_msg = f"No sold out items in {cat_text} at the selected date and time."
+if out.empty:
+    st.info(f"**Nothing is sold out in {cat_text}**" + ("" if city == "ALL" else f" for {city}")
+            + f" at {at_text} on {', '.join(f'{d:%d-%b}' for d in shown)}. "
+            "Pick another category above and press Apply to check it.", icon="ℹ️")
+elif len(shown) > 1:
+    clear = [f"{d:%d-%b}" for d in shown if reports[d][0].empty]
+    if clear:
+        st.info(f"Nothing was sold out in {cat_text} on {', '.join(clear)}.", icon="ℹ️")
+
 tab_city, tab_branch = st.tabs(["City View", "Branch Summary"])
 with tab_city:
     view = pd.DataFrame({
@@ -138,7 +161,7 @@ with tab_city:
         "Branch Last Update": out["branch_last_update"].map(core.fmt_when),
     })
     if view.empty:
-        st.success("No items were out at the selected date and time.")
+        st.success(none_msg)
     else:
         st.dataframe(view, hide_index=True, width="stretch", height=min(700, 38 + 35 * len(view)))
 with tab_branch:
@@ -149,6 +172,6 @@ with tab_branch:
         parts.append(part)
     summary = pd.concat(parts, ignore_index=True)
     if summary.empty:
-        st.success("No items were out at the selected date and time.")
+        st.success(none_msg)
     else:
         st.dataframe(summary, hide_index=True, width="stretch", height=min(700, 38 + 35 * len(summary)))
