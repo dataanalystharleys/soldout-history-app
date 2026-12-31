@@ -94,11 +94,17 @@ for d in days:
 # Leave some items out of the report - everywhere, or only in chosen cities (works instantly, no Apply needed).
 pool = events[events["category"].isin(chosen)] if chosen else events
 item_options = sorted(i for i in pool["item"].unique() if i)
+# Default: the plum items are left out for Bengaluru. Both boxes can be changed or cleared on the page.
+DEFAULT_EXCLUDE_WORD, DEFAULT_EXCLUDE_CITY = "plum", "Bengaluru"
+default_excluded = [i for i in item_options if DEFAULT_EXCLUDE_WORD in i.lower()]
+default_excl_cities = [DEFAULT_EXCLUDE_CITY] if default_excluded and DEFAULT_EXCLUDE_CITY in cities else []
 x1, x2 = st.columns([2.2, 1])
-excluded = x1.multiselect("Exclude items", item_options, placeholder="No items excluded",
+excluded = x1.multiselect("Exclude items", item_options, default=default_excluded, placeholder="No items excluded",
                           help="Items picked here are left out of the tables, counts and Excel export. "
-                               "The list shows the items of the selected category.")
-excl_cities = x2.multiselect("Exclude them only in these cities", cities, placeholder="All cities",
+                               "The list shows the items of the selected category. "
+                               "Plum items are excluded for Bengaluru by default.")
+excl_cities = x2.multiselect("Exclude them only in these cities", cities, default=default_excl_cities,
+                             placeholder="All cities",
                              help="Leave empty to exclude the items in every city.")
 if excluded:
     for d, (o, s_time, a) in reports.items():
