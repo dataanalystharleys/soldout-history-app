@@ -91,6 +91,24 @@ for d in days:
     out, status_time = core.out_as_of(events, as_of, chosen or None, city)
     reports[d] = (out, status_time, as_of)
 
+# Leave some items out of the report - everywhere, or only in chosen cities (works instantly, no Apply needed).
+pool = events[events["category"].isin(chosen)] if chosen else events
+item_options = sorted(i for i in pool["item"].unique() if i)
+x1, x2 = st.columns([2.2, 1])
+excluded = x1.multiselect("Exclude items", item_options, placeholder="No items excluded",
+                          help="Items picked here are left out of the tables, counts and Excel export. "
+                               "The list shows the items of the selected category.")
+excl_cities = x2.multiselect("Exclude them only in these cities", cities, placeholder="All cities",
+                             help="Leave empty to exclude the items in every city.")
+if excluded:
+    for d, (o, s_time, a) in reports.items():
+        drop = o["item"].isin(excluded)
+        if excl_cities:
+            drop &= o["city"].isin(excl_cities)
+        reports[d] = (o[~drop].reset_index(drop=True), s_time, a)
+    st.caption(f"Excluded {len(excluded)} item(s) in {', '.join(excl_cities) if excl_cities else 'all cities'}: "
+               + ", ".join(excluded))
+
 # Filter the report to some of the selected dates (works instantly, no Apply needed).
 shown = days
 if len(days) > 1:
